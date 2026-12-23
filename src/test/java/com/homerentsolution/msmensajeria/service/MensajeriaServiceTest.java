@@ -1,12 +1,13 @@
 package com.homerentsolution.msmensajeria.service;
 
 import com.homerentsolution.msmensajeria.client.InquilinoClient;
-import com.homerentsolution.msmensajeria.client.ReservaClient;
+import com.homerentsolution.msmensajeria.dto.InquilinoDTO;
 import com.homerentsolution.msmensajeria.dto.MensajeriaRequestDTO;
 import com.homerentsolution.msmensajeria.dto.MensajeriaResponseDTO;
 import com.homerentsolution.msmensajeria.model.Mensajeria;
 import com.homerentsolution.msmensajeria.repository.MensajeriaRepository;
 
+import feign.FeignException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
@@ -29,9 +30,6 @@ class MensajeriaServiceTest {
 
     @Mock
     private InquilinoClient inquilinoClient;
-
-    @Mock
-    private ReservaClient reservaClient;
 
     @InjectMocks
     private MensajeriaService service;
@@ -115,20 +113,6 @@ class MensajeriaServiceTest {
         dto.setContenido("Hola, ¿cómo estás?");
         dto.setIdEmisor(1L);
         dto.setIdReceptor(2L);
-        /*
-         * Render standalone:
-         * Validaciones remotas comentadas porque MS-Mensajeria se despliega solo en Render.
-         * Reactivar cuando Feign vuelva a estar habilitado.
-         *
-         * when(inquilinoClient.validarInquilino(1L))
-         *         .thenReturn(true);
-         *
-         * when(inquilinoClient.validarInquilino(2L))
-         *         .thenReturn(true);
-         *
-         * when(reservaClient.buscarReserva(1))
-         *         .thenReturn(new Object());
-         */
 
         Mensajeria guardado = new Mensajeria();
         guardado.setIdMensaje(1L);
@@ -149,48 +133,31 @@ class MensajeriaServiceTest {
         assertEquals(1L, resultado.getIdMensaje());
         assertEquals("Hola, ¿cómo estás?",
                 resultado.getContenido());
-        /*
-         * Render standalone:
-         * Verificaciones Feign suspendidas mientras el CRUD trabaja solo con la BD local.
-         *
-         * verify(inquilinoClient, times(1))
-         *         .validarInquilino(1L);
-         *
-         * verify(inquilinoClient, times(1))
-         *         .validarInquilino(2L);
-         *
-         * verify(reservaClient, times(1))
-         *         .buscarReserva(1);
-         */
-        verifyNoInteractions(inquilinoClient, reservaClient);
+        verifyNoInteractions(inquilinoClient);
 
         verify(repository, times(1))
                 .save(any(Mensajeria.class));
     }
 
     @Test
-    void guardar_cuandoEmisorYReceptorSonIguales_debeLanzarExcepcion() {
+    void guardar_avisoConElMismoNumeroDeReservaYDeInquilino_seGuarda() {
 
-        // GIVEN
+        // GIVEN: el aviso de la reserva N° 1 para el inquilino 1 (MS-Reservas usa la reserva como emisor)
         MensajeriaRequestDTO dto = new MensajeriaRequestDTO();
-        dto.setContenido("Hola");
+        dto.setContenido("Tu reserva N° 1 está confirmada");
         dto.setIdEmisor(1L);
         dto.setIdReceptor(1L);
 
-        // WHEN + THEN
-        RuntimeException exception =
-                assertThrows(
-                        RuntimeException.class,
-                        () -> service.guardar(dto)
-                );
+        when(repository.save(any(Mensajeria.class)))
+                .thenAnswer(invocacion -> invocacion.getArgument(0));
 
-        assertEquals(
-                "No puedes enviarte mensajes a ti mismo",
-                exception.getMessage()
-        );
+        // WHEN
+        MensajeriaResponseDTO resultado = service.guardar(dto);
 
-        verify(repository, never())
-                .save(any(Mensajeria.class));
+        // THEN
+        assertEquals(1L, resultado.getIdEmisor());
+        assertEquals(1L, resultado.getIdReceptor());
+        verify(repository, times(1)).save(any(Mensajeria.class));
     }
 
     @Test
@@ -300,6 +267,55 @@ class MensajeriaServiceTest {
         // THEN
         assertEquals(1, resultado.size());
         assertEquals(2L, resultado.get(0).getIdReceptor());
+    }
+
+    @Test
+    void misMensajes_devuelveLosAvisosDelInquilinoDeLaSesion() {
+
+        // GIVEN
+        when(inquilinoClient.obtenerPorEmail("inquilino@duoc.cl"))
+                .thenReturn(new InquilinoDTO(2L, "Pedro González", "inquilino@duoc.cl", false));
+
+        Mensajeria aviso = new Mensajeria();
+        aviso.setIdMensaje(5L);
+        aviso.setContenido("Tu reserva N° 4 está confirmada");
+        aviso.setIdEmisor(4L);
+        aviso.setIdReceptor(2L);
+        aviso.setFecha(LocalDateTime.now());
+
+        when(repository.findByIdReceptorOrderByFechaDesc(2L))
+                .thenReturn(List.of(aviso));
+
+        // WHEN
+        List<MensajeriaResponseDTO> resultado = service.misMensajes("inquilino@duoc.cl");
+
+        // THEN
+        assertEquals(1, resultado.size());
+        assertEquals("Tu reserva N° 4 está confirmada", resultado.get(0).getContenido());
+    }
+
+    @Test
+    void misMensajes_sinAvisos_devuelveUnaListaVacia() {
+
+        when(inquilinoClient.obtenerPorEmail("camila.rojas@gmail.com"))
+                .thenReturn(new InquilinoDTO(3L, "Camila Rojas", "camila.rojas@gmail.com", false));
+        when(repository.findByIdReceptorOrderByFechaDesc(3L))
+                .thenReturn(List.of());
+
+        assertTrue(service.misMensajes("camila.rojas@gmail.com").isEmpty());
+    }
+
+    @Test
+    void misMensajes_siLaCuentaNoTienePerfilDeInquilino_lanzaExcepcion() {
+
+        when(inquilinoClient.obtenerPorEmail("admin@duoc.cl"))
+                .thenThrow(FeignException.NotFound.class);
+
+        RuntimeException exception =
+                assertThrows(RuntimeException.class, () -> service.misMensajes("admin@duoc.cl"));
+
+        assertEquals("Tu cuenta no tiene un perfil de inquilino", exception.getMessage());
+        verify(repository, never()).findByIdReceptorOrderByFechaDesc(any());
     }
 
     @Test

@@ -200,6 +200,30 @@ public class MensajeriaController {
                 service.buscarPorReceptor(id));
     }
 
+// MIS MENSAJES (inquilino de la sesión)
+
+    @Operation(
+            summary = "Mis mensajes",
+            description = "Avisos del inquilino que tiene la sesión (por ejemplo, la confirmación de una reserva), " +
+                    "del más nuevo al más antiguo. El Gateway envía su correo y su rol en las cabeceras"
+    )
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Avisos del inquilino (puede ser una lista vacía)"),
+            @ApiResponse(responseCode = "403", description = "La sesión no es de un inquilino")
+    })
+    @GetMapping("/mis-mensajes")
+    public ResponseEntity<List<MensajeriaResponseDTO>> misMensajes(
+            @RequestHeader(value = "X-Usuario-Correo", required = false) String correo,
+            @RequestHeader(value = "X-Usuario-Rol", required = false) String rol) {
+
+        if (!"INQUILINO".equals(rol) || correo == null) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+
+        log.info("Buscando los avisos de {}", correo);
+
+        return ResponseEntity.ok(service.misMensajes(correo));
+    }
 
     //  BUSCAR CONVERSACIÓN
 

@@ -233,6 +233,39 @@ class MensajeriaControllerTest {
     }
 
     @Test
+    void misMensajes_comoInquilino_devuelveSusAvisos() throws Exception {
+
+        MensajeriaResponseDTO aviso = new MensajeriaResponseDTO();
+        aviso.setIdMensaje(5L);
+        aviso.setContenido("Tu reserva N° 4 está confirmada");
+        aviso.setIdEmisor(4L);
+        aviso.setIdReceptor(2L);
+        aviso.setFecha(LocalDateTime.now());
+
+        when(service.misMensajes("inquilino@duoc.cl"))
+                .thenReturn(List.of(aviso));
+
+        mockMvc.perform(get("/api/v1/mensajes/mis-mensajes")
+                        .header("X-Usuario-Correo", "inquilino@duoc.cl")
+                        .header("X-Usuario-Rol", "INQUILINO"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].contenido").value("Tu reserva N° 4 está confirmada"));
+
+        verify(service).misMensajes("inquilino@duoc.cl");
+    }
+
+    @Test
+    void misMensajes_sinSerInquilino_responde403() throws Exception {
+
+        mockMvc.perform(get("/api/v1/mensajes/mis-mensajes")
+                        .header("X-Usuario-Correo", "anfitrion@duoc.cl")
+                        .header("X-Usuario-Rol", "ANFITRION"))
+                .andExpect(status().isForbidden());
+
+        verifyNoInteractions(service);
+    }
+
+    @Test
     void buscarConversacion_debeRetornar200()
             throws Exception {
 
